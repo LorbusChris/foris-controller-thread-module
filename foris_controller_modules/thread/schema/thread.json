@@ -1,0 +1,690 @@
+{
+    "definitions": {
+        "thread_error": {"type": "integer", "minimum": 0},
+        "thread_state": {
+            "enum": ["disabled", "detached", "child", "router", "leader", "offline"]
+        },
+        "thread_ext_address": {"type": "string", "pattern": "^[0-9a-fA-F]{16}$"},
+        "thread_eui64": {"type": "string", "pattern": "^[0-9a-fA-F]{16}$"},
+        "thread_panid": {"type": "string", "pattern": "^(0[xX])?[0-9a-fA-F]{1,4}$"},
+        "thread_extpanid": {"type": "string", "pattern": "^[0-9a-fA-F]{16}$"},
+        "thread_key": {"type": "string", "pattern": "^[0-9a-fA-F]{32}$"},
+        "thread_channel": {"type": "integer", "minimum": 11, "maximum": 26},
+        "thread_mode": {"type": "string", "pattern": "^[rdns]{1,4}$"},
+        "thread_macfilter_mode": {"enum": ["disable", "allowlist", "denylist"]},
+        "thread_secret_name": {"enum": ["networkkey", "pskc"]},
+        "thread_refused_reason": {
+            "description": "Why a mutating action changed nothing. 'unreadable': the filter mode or list could not be read, so no edit is safe. 'leftovers': a mode change would give existing entries the opposite meaning. 'empties_allowlist': an active allowlist with no entries filters every device. 'unconfirmed_mode': the change would also switch the mode on, which decides what every other device may do. 'mode_unchanged': the entry was written but the mode switch failed.",
+            "enum": [
+                "unreadable",
+                "leftovers",
+                "empties_allowlist",
+                "unconfirmed_mode",
+                "mode_unchanged"
+            ]
+        },
+        "thread_action_result": {
+            "type": "object",
+            "properties": {
+                "error": {"$ref": "#/definitions/thread_error"},
+                "unchanged": {"type": "boolean"},
+                "reason": {"$ref": "#/definitions/thread_refused_reason"}
+            },
+            "additionalProperties": false,
+            "required": ["error"]
+        },
+        "thread_leaderdata": {
+            "type": "object",
+            "properties": {
+                "LeaderRouterId": {"type": "integer"},
+                "PartitionId": {"type": "integer"},
+                "Weighting": {"type": "integer"},
+                "DataVersion": {"type": "integer"},
+                "StableDataVersion": {"type": "integer"}
+            }
+        },
+        "thread_neighbor": {
+            "description": "One mesh peer as otbr reports it, plus the two fields this module adds: Hostname from the SRP server, and Filtered from the MAC filter list. Additional properties are allowed on purpose -- the daemon's neighbour record grows between releases and a strict schema would reject a newer border router.",
+            "type": "object",
+            "properties": {
+                "ExtAddress": {"type": "string"},
+                "Rloc16": {"type": "string"},
+                "Hostname": {"type": "string"},
+                "Filtered": {"type": "boolean"}
+            }
+        },
+        "thread_router": {
+            "type": "object",
+            "properties": {
+                "Rloc16": {"oneOf": [{"type": "string"}, {"enum": [null]}]},
+                "RouterId": {"type": "integer"},
+                "Allocated": {"type": "boolean"},
+                "LinkEstablished": {"type": "boolean"},
+                "Self": {"type": "boolean"}
+            }
+        },
+        "thread_scan_entry": {"type": "object"},
+        "thread_joiner": {"type": "object"}
+    },
+    "oneOf": [
+        {
+            "description": "Request to get the current state summary",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["get_status"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply with the current state summary. An 'error' on its own means otbr-agent could not be reached; 'configured' tells a stopped-but-provisioned network apart from a factory-fresh one.",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["get_status"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "state": {"$ref": "#/definitions/thread_state"},
+                        "configured": {"type": "boolean"},
+                        "networkname": {"type": "string"},
+                        "panid": {"oneOf": [{"type": "string"}, {"type": "integer"}]},
+                        "channel": {"type": "integer"},
+                        "rloc16": {"oneOf": [{"type": "string"}, {"type": "integer"}]},
+                        "interfacename": {"oneOf": [{"type": "string"}, {"enum": [null]}]},
+                        "leaderdata": {"$ref": "#/definitions/thread_leaderdata"}
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to list the mesh peers and pending joiners",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["get_neighbors"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply with the mesh peers. 'macfilter' is absent when the mode could not be read, and each neighbour's 'Filtered' is absent when the list could not be read -- both so a frontend can withhold per-device actions rather than offer one whose meaning it cannot predict.",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["get_neighbors"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "state": {"$ref": "#/definitions/thread_state"},
+                        "neighbor": {
+                            "type": "array",
+                            "items": {"$ref": "#/definitions/thread_neighbor"}
+                        },
+                        "macfilter": {"$ref": "#/definitions/thread_macfilter_mode"},
+                        "joinernum": {"type": "integer", "minimum": 0},
+                        "joinerlist": {
+                            "type": "array",
+                            "items": {"$ref": "#/definitions/thread_joiner"}
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to get the router table",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["get_routers"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply with the router table. Empty unless this device is a router or the leader, since nothing else keeps one.",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["get_routers"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "state": {"$ref": "#/definitions/thread_state"},
+                        "router": {
+                            "type": "array",
+                            "items": {"$ref": "#/definitions/thread_router"}
+                        },
+                        "linked": {"type": "integer", "minimum": 0}
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to get the current settings",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["get_settings"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply with the current settings. The network key and the commissioner credential are deliberately absent -- get_secret hands out one at a time.",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["get_settings"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "state": {"$ref": "#/definitions/thread_state"},
+                        "networkname": {"oneOf": [{"type": "string"}, {"enum": [null]}]},
+                        "interfacename": {"oneOf": [{"type": "string"}, {"enum": [null]}]},
+                        "panid": {
+                            "oneOf": [{"type": "string"}, {"type": "integer"}, {"enum": [null]}]
+                        },
+                        "channel": {"oneOf": [{"type": "integer"}, {"enum": [null]}]},
+                        "extpanid": {"oneOf": [{"type": "string"}, {"enum": [null]}]},
+                        "mode": {"oneOf": [{"type": "string"}, {"enum": [null]}]},
+                        "partitionid": {
+                            "oneOf": [{"type": "integer"}, {"type": "string"}, {"enum": [null]}]
+                        },
+                        "macfilterstate": {
+                            "oneOf": [
+                                {"$ref": "#/definitions/thread_macfilter_mode"},
+                                {"enum": [null]}
+                            ]
+                        },
+                        "addrlist": {
+                            "oneOf": [
+                                {"type": "array", "items": {"type": "string"}},
+                                {"enum": [null]}
+                            ]
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request one named credential",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["get_secret"]},
+                "data": {
+                    "type": "object",
+                    "properties": {"name": {"$ref": "#/definitions/thread_secret_name"}},
+                    "additionalProperties": false,
+                    "required": ["name"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply with one named credential",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["get_secret"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "value": {"oneOf": [{"type": "string"}, {"enum": [null]}]}
+                    },
+                    "additionalProperties": false,
+                    "required": ["error"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request an active scan for nearby networks",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["scan"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply with the scan result",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["scan"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "scan_list": {
+                            "type": "array",
+                            "items": {"$ref": "#/definitions/thread_scan_entry"}
+                        }
+                    },
+                    "additionalProperties": false,
+                    "required": ["error", "scan_list"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to update the network settings. An absent or empty secret means 'leave it as it is', since the form does not carry the current value and cannot resubmit it. 'macfilter_confirmed' is the operator's acknowledgement that a mode change was shown to them.",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["update_settings"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "networkname": {"type": "string"},
+                        "channel": {"$ref": "#/definitions/thread_channel"},
+                        "panid": {"$ref": "#/definitions/thread_panid"},
+                        "extpanid": {"$ref": "#/definitions/thread_extpanid"},
+                        "mode": {"$ref": "#/definitions/thread_mode"},
+                        "networkkey": {
+                            "oneOf": [{"$ref": "#/definitions/thread_key"}, {"enum": [""]}]
+                        },
+                        "pskc": {"oneOf": [{"$ref": "#/definitions/thread_key"}, {"enum": [""]}]},
+                        "macfilter": {
+                            "oneOf": [
+                                {"$ref": "#/definitions/thread_macfilter_mode"},
+                                {"enum": [""]}
+                            ]
+                        },
+                        "macfilter_confirmed": {"type": "boolean"}
+                    },
+                    "additionalProperties": false,
+                    "required": ["networkname", "channel", "panid", "extpanid", "mode"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply to a settings update",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["update_settings"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Notification that the settings changed",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["notification"]},
+                "action": {"enum": ["update_settings"]},
+                "data": {"type": "object"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to join an existing network",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["attach"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "panid": {"$ref": "#/definitions/thread_panid"},
+                        "channel": {"$ref": "#/definitions/thread_channel"},
+                        "networkkey": {"$ref": "#/definitions/thread_key"}
+                    },
+                    "additionalProperties": false,
+                    "required": ["panid", "channel", "networkkey"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply to a join request",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["attach"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Notification that this router joined a network",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["notification"]},
+                "action": {"enum": ["attach"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "panid": {"$ref": "#/definitions/thread_panid"},
+                        "channel": {"$ref": "#/definitions/thread_channel"}
+                    },
+                    "additionalProperties": false,
+                    "required": ["panid", "channel"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to bring the network up",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["start"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply to bringing the network up",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["start"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Notification that the network was brought up",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["notification"]},
+                "action": {"enum": ["start"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Request to take the network down, keeping the dataset",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["stop"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply to taking the network down",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["stop"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Notification that the network was taken down",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["notification"]},
+                "action": {"enum": ["stop"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Request to leave the network and erase the dataset",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["leave"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply to leaving the network",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["leave"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Notification that the network was left",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["notification"]},
+                "action": {"enum": ["leave"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Request to respawn otbr-agent by bouncing its interface",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["restart_radio"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply to a radio restart",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["restart_radio"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "error": {"$ref": "#/definitions/thread_error"},
+                        "interface": {"type": "string"}
+                    },
+                    "additionalProperties": false,
+                    "required": ["error"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to start the commissioner",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["commissioner_start"]}
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply to starting the commissioner",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["commissioner_start"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to admit a device by its join passphrase",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["joiner_add"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "pskd": {"type": "string", "minLength": 6, "maxLength": 32},
+                        "eui64": {
+                            "oneOf": [{"$ref": "#/definitions/thread_eui64"}, {"enum": ["*"]}]
+                        }
+                    },
+                    "additionalProperties": false,
+                    "required": ["pskd", "eui64"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply to admitting a device",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["joiner_add"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to withdraw a pending joiner",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["joiner_remove"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "eui64": {
+                            "oneOf": [{"$ref": "#/definitions/thread_eui64"}, {"enum": ["*"]}]
+                        }
+                    },
+                    "additionalProperties": false,
+                    "required": ["eui64"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply to withdrawing a joiner",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["joiner_remove"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to add an address to the MAC filter list. 'state' switches the mode on as the entry is written; 'confirmed' is the operator's acknowledgement of that switch, which decides what every other device may do.",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["macfilter_add"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "addr": {"$ref": "#/definitions/thread_ext_address"},
+                        "state": {
+                            "oneOf": [
+                                {"$ref": "#/definitions/thread_macfilter_mode"},
+                                {"enum": [""]}
+                            ]
+                        },
+                        "confirmed": {"type": "boolean"}
+                    },
+                    "additionalProperties": false,
+                    "required": ["addr"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply to a MAC filter add",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["macfilter_add"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to remove an address from the MAC filter list",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["macfilter_remove"]},
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "addr": {"$ref": "#/definitions/thread_ext_address"},
+                        "state": {
+                            "oneOf": [
+                                {"$ref": "#/definitions/thread_macfilter_mode"},
+                                {"enum": [""]}
+                            ]
+                        },
+                        "confirmed": {"type": "boolean"}
+                    },
+                    "additionalProperties": false,
+                    "required": ["addr"]
+                }
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Reply to a MAC filter removal",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["macfilter_remove"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        },
+        {
+            "description": "Request to empty the MAC filter list",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["request"]},
+                "action": {"enum": ["macfilter_clear"]},
+                "data": {
+                    "type": "object",
+                    "properties": {"confirmed": {"type": "boolean"}},
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
+        },
+        {
+            "description": "Reply to emptying the MAC filter list",
+            "properties": {
+                "module": {"enum": ["thread"]},
+                "kind": {"enum": ["reply"]},
+                "action": {"enum": ["macfilter_clear"]},
+                "data": {"$ref": "#/definitions/thread_action_result"}
+            },
+            "additionalProperties": false,
+            "required": ["data"]
+        }
+    ]
+}
